@@ -20,6 +20,7 @@ import {
   MAX_TEMP,
   MIN_TEMP,
   minutes,
+  scheduleTextMatches,
   TEMP_STEP,
   validateDay,
 } from './schedule';
@@ -538,7 +539,8 @@ export class TrvzbInternalSchedulerCard extends LitElement {
   private async waitFor(entity: string, expected: string): Promise<boolean> {
     const until = Date.now() + this.timeoutMs;
     while (Date.now() < until) {
-      if (this.hass.states[entity]?.state === expected) return true;
+      const actual = this.hass.states[entity]?.state;
+      if (actual && scheduleTextMatches(actual, expected)) return true;
       await timeout(250);
     }
     return false;
@@ -569,8 +571,8 @@ export class TrvzbInternalSchedulerCard extends LitElement {
         this.original![day] = this.draft![day].map((item) => ({ ...item }));
       });
       this.message = result.error
-        ? `${result.confirmed.length ? `Confirmed ${result.confirmed.map((day) => DAY_LABEL[day]).join(', ')}. ` : ''}Save incomplete: ${result.error} Existing unsaved days were kept for retry.`
-        : `Confirmed on device state: ${result.confirmed.map((day) => DAY_LABEL[day]).join(', ')}.`;
+        ? `${result.confirmed.length ? `Home Assistant reported matching schedule state for ${result.confirmed.map((day) => DAY_LABEL[day]).join(', ')}. ` : ''}Save incomplete: ${result.error} Existing unsaved days were kept for retry.`
+        : `Home Assistant reported matching schedule state for ${result.confirmed.map((day) => DAY_LABEL[day]).join(', ')}. This is not a physical-device read-back.`;
     } finally {
       this.saving = false;
       this.original = this.original ? cloneWeek(this.original) : undefined;
@@ -619,9 +621,18 @@ export class TrvzbInternalSchedulerCard extends LitElement {
         ${!climate ? html`<div class="notice error">Configured climate entity is unavailable: ${thermostat?.entity || 'none'}.</div>` : nothing}
         ${this.loaded && this.loaded.status !== 'loaded' ? html`<div class="notice error">${this.loaded.message}</div>` : nothing}
         ${this.showWarnings && this.loaded?.status === 'loaded' ? html`<div class="notice">Schedule values are cached Home Assistant/Zigbee2MQTT state${this.loaded.cachedAt ? ` (oldest cached ${new Date(this.loaded.cachedAt).toLocaleString()})` : ''}; TRVZB does not support on-demand schedule reads.</div>` : nothing}
-        ${this.loaded?.status === 'loaded' && this.loaded.stale ? html`<div class="notice error">Schedule cache is stale. Review the current entity values before making or saving edits.</div>` : nothing}
+        ${
+          this.loaded?.status === 'loaded' && this.loaded.stale
+            ? html`<div class="notice info">
+                The oldest Home Assistant schedule value has not changed in more than
+                ${this.config.stale_after_hours ?? 24} hours. This is a cache-age warning, not proof that the valve is
+                out of sync. Check the value in Zigbee2MQTT before editing.
+              </div>`
+            : nothing
+        }
         ${this.showWarnings && this.loaded?.status === 'loaded' && this.loaded.normalizedDuplicateDays.length ? html`<div class="notice info">Exact duplicate final transitions were normalized for editing on ${this.loaded.normalizedDuplicateDays.map((day) => DAY_LABEL[day]).join(', ')}. The cached thermostat values have not been changed; they are rewritten only if you explicitly save edits.</div>` : nothing}
         ${haUsesFahrenheit ? html`<div class="notice info">Home Assistant reports this climate entity in °F. TRVZB schedule values are always displayed, validated, and sent as °C; no conversion is applied.</div>` : nothing}
+        ${climate && climate.state !== 'auto' ? html`<div class="notice error">Current mode is ${climate.state}. The valve will not follow this schedule until it is set to auto.</div>` : nothing}
         <div class="toolbar">
           <div class="mode">
             <span class="status">Mode:</span

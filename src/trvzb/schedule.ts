@@ -74,6 +74,12 @@ export function parseDay(value: string): ParsedDay {
   return errors.length ? { errors, normalizedDuplicates } : { schedule: normalized, errors: [], normalizedDuplicates };
 }
 
+export function scheduleTextMatches(actual: string, expected: string): boolean {
+  const actualSchedule = parseDay(actual).schedule;
+  const expectedSchedule = parseDay(expected).schedule;
+  return Boolean(actualSchedule && expectedSchedule && serializeDay(actualSchedule) === serializeDay(expectedSchedule));
+}
+
 export function serializeDay(schedule: DaySchedule): string {
   const errors = validateDay(schedule);
   if (errors.length) throw new Error(errors.join(' '));
