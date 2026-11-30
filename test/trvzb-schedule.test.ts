@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { changedDays, loadCachedSchedule, parseDay, serializeDay, validateDay } from '../src/trvzb/schedule';
+import {
+  changedDays,
+  loadCachedSchedule,
+  parseDay,
+  scheduleTextMatches,
+  serializeDay,
+  validateDay,
+} from '../src/trvzb/schedule';
 import { saveChangedDays } from '../src/trvzb/save';
 import { DAYS, HomeAssistant, WeekSchedule } from '../src/trvzb/types';
 
@@ -17,6 +24,12 @@ describe('TRVZB daily schedules', () => {
     const parsed = parseDay('00:00/18.5 06:00/20.5 09:00/22.5');
     expect(parsed.errors).toEqual([]);
     expect(serializeDay(parsed.schedule!)).toBe('00:00/18.5 06:00/20.5 09:00/22.5');
+  });
+  it('treats repeated trailing TRVZB filler transitions as the same saved schedule', () => {
+    const requested = '00:00/19 05:00/25 12:00/23 18:00/30 23:00/19';
+    const echoed = '00:00/19 05:00/25 12:00/23 18:00/30 23:00/19 23:00/19';
+    expect(scheduleTextMatches(echoed, requested)).toBe(true);
+    expect(scheduleTextMatches('00:00/19 05:00/25 12:00/23 18:00/29 23:00/19', requested)).toBe(false);
   });
   it('normalizes the TRVZB exact consecutive duplicate final transitions for all weekdays', () => {
     const realWorldSchedules = [

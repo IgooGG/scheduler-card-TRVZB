@@ -102,17 +102,17 @@ schedule_entities:
   sunday: text.ignasia_weekly_schedule_sunday
 ```
 
-| Option                 | Meaning                                                                                                                                                                                                                           |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `type`                 | Required: `custom:trvzb-internal-scheduler-card`.                                                                                                                                                                                 |
-| `entity`               | One TRVZB climate entity; use this or `thermostats`.                                                                                                                                                                              |
-| `thermostats`          | Ordered climate-entity list, or objects with `entity`, optional `name`, and optional `schedule_entities`.                                                                                                                         |
-| `title`                | Optional card title.                                                                                                                                                                                                              |
-| `schedule_entities`    | Explicit seven-day mapping when automatic discovery cannot find the text entities.                                                                                                                                                |
-| `confirmation_timeout` | Seconds to wait for an observed Home Assistant text-state update after Save (default `30`, minimum effective value `5`).                                                                                                          |
-| `stale_after_hours`    | Age after which the oldest cached schedule state is marked stale (default `24`).                                                                                                                                                  |
-| `show_warnings`        | Defaults to `true`. Set `false` to hide only the cached-state and exact-duplicate-normalization informational notices. Stale-cache, validation, unavailable-device, write-failure, and unconfirmed-write warnings remain visible. |
-| `debug`                | Optional troubleshooting panel and non-sensitive console diagnostics. Set `true` temporarily; it does not expose credentials or schedule values.                                                                                  |
+| Option                 | Meaning                                                                                                                                                                                                              |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`                 | Required: `custom:trvzb-internal-scheduler-card`.                                                                                                                                                                    |
+| `entity`               | One TRVZB climate entity; use this or `thermostats`.                                                                                                                                                                 |
+| `thermostats`          | Ordered climate-entity list, or objects with `entity`, optional `name`, and optional `schedule_entities`.                                                                                                            |
+| `title`                | Optional card title.                                                                                                                                                                                                 |
+| `schedule_entities`    | Explicit seven-day mapping when automatic discovery cannot find the text entities.                                                                                                                                   |
+| `confirmation_timeout` | Seconds to wait for Home Assistant to report a schedule value equivalent to the saved value (default `30`, minimum effective value `5`). This is not a physical-device read-back.                                    |
+| `stale_after_hours`    | Age after which the oldest unchanged Home Assistant schedule state gets a cache-age notice (default `24`); it does not prove the valve is out of sync.                                                               |
+| `show_warnings`        | Defaults to `true`. Set `false` to hide only informational cached-state and duplicate-normalization notices. Cache-age, validation, unavailable-device, write-failure, and unconfirmed-write notices remain visible. |
+| `debug`                | Optional troubleshooting panel and non-sensitive console diagnostics. Set `true` temporarily; it does not expose credentials or schedule values.                                                                     |
 
 ## What the card does
 
@@ -122,15 +122,17 @@ schedule_entities:
 - Normalizes only consecutive duplicate cached entries where both time and temperature are identical. Conflicting same-time temperatures remain a validation error. Normalization is UI-only and is never sent to a valve until an explicit Save changes that day.
 - Provides `off`, `auto`, and `heat` mode controls. Only `auto` follows the locally stored TRV schedule; mode changes do not edit a schedule.
 - Shows pending changes and offers **Cancel**. Switching thermostats and leaving the page prompts before discarding unsaved edits where the browser permits it.
-- Saves only changed days through `text.set_value`, then waits for the expected Home Assistant entity state. A service-call acceptance is not presented as a confirmed save. Partial failures retain unconfirmed edits for retry.
+- Saves only changed days through `text.set_value`, then waits for Home Assistant to report the requested schedule. Exact repeated filler transitions are treated as equivalent. This confirms the HA/Zigbee2MQTT state echo only—not that the valve physically persisted or applied the schedule. Partial failures retain unconfirmed edits for retry.
 
-The TRVZB documentation says the daily weekly-schedule properties cannot be read through Zigbee2MQTT's `/get` mechanism. The card therefore works from Home Assistant/Zigbee2MQTT cached values, labels stale cache data, and never pretends to obtain a fresh physical-device read. Check the entity states or Zigbee2MQTT after a write when you need confirmation of the device's physical state.
+The TRVZB documentation says the daily weekly-schedule properties cannot be read through Zigbee2MQTT's `/get` mechanism. The card therefore works from Home Assistant/Zigbee2MQTT cached values and never pretends to obtain a fresh physical-device read. A cache-age notice means the HA entity has not changed recently; it does not prove a mismatch with the valve. A matching HA state after Save is not physical-device confirmation. Verify the schedule in Zigbee2MQTT and, when needed, on the valve itself.
+
+Zigbee2MQTT 2.7.2 moved TRVZB schedules from the legacy combined `weekly_schedule` object to seven individual `weekly_schedule_<day>` properties. The old combined field can remain in published state even though it is no longer authoritative. This card reads the individual daily entities; when diagnosing a mismatch, compare each daily property in Zigbee2MQTT with its matching Home Assistant `text.*_weekly_schedule_<day>` entity—not the legacy combined object. After the migration, some existing installations reported the individual fields as `null`; community reports indicate a TRVZB reboot can prompt Zigbee2MQTT to republish the existing schedules, or the daily values can be set through Zigbee2MQTT's Exposes tab. Do not delete Zigbee2MQTT state or re-pair as a first step; back up before any state-file changes. See the [TRVZB device docs](https://www.zigbee2mqtt.io/devices/TRVZB.html), the [2.7.2 migration discussion](https://github.com/Koenkk/zigbee2mqtt/discussions/30421), and the [existing-device migration issue](https://github.com/Koenkk/zigbee2mqtt/issues/30435).
 
 ## Verify a real write safely
 
 1. In **Developer Tools → States**, note one `text.*_weekly_schedule_<day>` value.
 2. Make a deliberate change in the card and press **Save**.
-3. Wait for the card's confirmation, then verify that same text entity has the displayed `HH:mm/temperature` string.
+3. Wait for the card to report that Home Assistant has the matching schedule value, then inspect that text entity. This state echo is not proof that the valve accepted the write.
 4. Set the climate entity to `auto` and verify the TRV's auto/timer indicator.
 
 Do this only on a schedule you intend to change. The card cannot edit or read a valve while Home Assistant, Zigbee2MQTT, or the coordinator is unavailable.
@@ -139,8 +141,8 @@ Do this only on a schedule you intend to change. The card cannot edit or read a 
 
 - **Schedule entities were not found:** enable Zigbee2MQTT Home Assistant discovery, confirm all seven daily text entities exist, or configure `schedule_entities` explicitly.
 - **Unavailable or malformed schedule:** the card does not fabricate a schedule. Restore Home Assistant/Zigbee2MQTT connectivity or correct the source state first.
-- **Stale cache:** the card warns but does not claim the device was freshly read. Review entity values before saving.
-- **Save timed out or was incomplete:** Home Assistant did not observe every requested text-state update. Inspect the entity and Zigbee2MQTT log before retrying; confirmed days remain confirmed and other edits remain pending.
+- **Old cache-age warning:** an unchanged entity timestamp is not a device-sync result. Check the corresponding value in Zigbee2MQTT before editing.
+- **Save timed out or was incomplete:** Home Assistant did not report every requested schedule value (allowing equivalent repeated filler transitions). Inspect the entity and Zigbee2MQTT log before retrying; matching HA state is not physical-device read-back, and other edits remain pending.
 - **Schedule does not run:** use `auto`, not manual `heat`.
 - **Card not found:** verify exactly one module resource points to the matching installation path, then hard-refresh the browser.
 
@@ -171,4 +173,4 @@ This fork is GPL-3.0-or-later; retain [LICENSE](LICENSE). It began as a fork of 
 
 ## Verification status
 
-The automated tests use mocked Home Assistant state and service calls; no physical TRV, MQTT broker, or Home Assistant installation is contacted during tests. They cover parsing/serialization, constraints, duplicate handling, changed-day preservation, discovery, unavailable/malformed/stale cached state, save acknowledgement failure recovery, and rendering of the duplicate-normalized editor. HACS and Home Assistant installation have not been exercised end-to-end in this checkout; follow the installation and real-write verification steps above after release.
+The automated tests use mocked Home Assistant state and service calls; no physical TRV, MQTT broker, or Home Assistant installation is contacted during tests. They cover parsing/serialization, constraints, duplicate handling, equivalent state echoes, changed-day preservation, discovery, unavailable/malformed/cache-age state, save acknowledgement failure recovery, and editor warnings. HACS and Home Assistant installation have not been exercised end-to-end in this checkout; follow the installation and real-write verification steps above after release.
